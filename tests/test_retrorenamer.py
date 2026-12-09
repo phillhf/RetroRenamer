@@ -334,6 +334,50 @@ finally:
     datfetch._get = real_get
 assert all(c.startswith("http://redump.org/") for c in calls), calls
 
+# ---------------------------------------------------------------- Frontend-Export (ohne Netz)
+import frontends, json
+fe_out = os.path.join(base, "fe")
+fe_roms = os.path.join(base, "ferom"); os.makedirs(fe_roms)
+open(os.path.join(fe_roms, "Tetris (World).gb"), "wb").write(b"gb")
+open(os.path.join(fe_roms, "Crash & Co (USA).cue"), "wb").write(b"cue")
+open(os.path.join(fe_roms, "Crash & Co (USA) (Track 1).bin"), "wb").write(b"bin")
+fe_items = [
+    rn.PlanItem(src=os.path.join(fe_roms, "Tetris (World).gb"), status="OK", system="Nintendo - Game Boy", game="Tetris (World)"),
+    rn.PlanItem(src=os.path.join(fe_roms, "Crash & Co (USA).cue"), kind="CUE", status="OK", system="Sony - PlayStation",
+                game="Crash & Co (USA)", companions=[[os.path.join(fe_roms, "Crash & Co (USA) (Track 1).bin"), "", ""]]),
+    rn.PlanItem(src=os.path.join(fe_roms, "x.gb"), status="RENAME", system="Nintendo - Game Boy", game="X (World)"),
+]
+PNG = bytes([137]) + b"PNG" + bytes([13, 10, 26, 10]) + b"0" * 20
+asked = []
+def fake_fetch(url, timeout=30):
+    asked.append(url)
+    return PNG if "Tetris" in url and "raw.githubusercontent.com" in url else None
+assert frontends.lr_name("Crash & Co: 2") == "Crash _ Co_ 2"
+assert frontends.es_folder("Sony - PlayStation") == "psx" and frontends.es_folder("Nintendo - Game Boy (Headered)") == "gb"
+assert frontends.es_folder("Unbekannt - Ding") is None
+assert frontends.thumb_urls("Sony - PlayStation", "A & B (USA)", "boxart")[0].startswith(
+    "https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/A%20_%20B%20")
+res = frontends.export(fe_items, "retroarch", fe_out, ["boxart"], log=lambda m: None, fetch=fake_fetch)
+assert res["games"] == 2 and res["skipped"] == 1 and res["ok"] == 1 and res["missing"] == 1, res
+pl = json.load(open(os.path.join(fe_out, "playlists", "Nintendo - Game Boy.lpl"), encoding="utf-8"))
+assert pl["items"][0]["label"] == "Tetris (World)" and pl["items"][0]["db_name"] == "Nintendo - Game Boy.lpl", pl
+assert os.path.isfile(os.path.join(fe_out, "thumbnails", "Nintendo - Game Boy", "Named_Boxarts", "Tetris (World).png"))
+res = frontends.export(fe_items, "retroarch", fe_out, ["boxart"], log=lambda m: None, fetch=fake_fetch)
+assert res["have"] == 1 and len(json.load(open(os.path.join(fe_out, "playlists", "Nintendo - Game Boy.lpl")))["items"]) == 1
+sd = os.path.join(base, "sd")
+res = frontends.export(fe_items, "es", sd, ["boxart", "snap"], log=lambda m: None, fetch=fake_fetch)
+assert os.path.isfile(os.path.join(sd, "gb", "Tetris (World).gb")) and os.path.isfile(os.path.join(sd, "psx", "Crash & Co (USA) (Track 1).bin"))
+import xml.etree.ElementTree as ET
+gl = ET.parse(os.path.join(sd, "gb", "gamelist.xml")).getroot().find("game")
+assert gl.findtext("path") == "./Tetris (World).gb" and gl.findtext("name") == "Tetris (World)" and gl.findtext("image") == "./images/Tetris (World).png"
+frontends.export(fe_items, "es", sd, ["boxart"], log=lambda m: None, fetch=fake_fetch)
+assert len(ET.parse(os.path.join(sd, "gb", "gamelist.xml")).getroot().findall("game")) == 1
+pg = os.path.join(base, "peg")
+frontends.export(fe_items, "pegasus", pg, ["boxart"], log=lambda m: None, fetch=fake_fetch)
+txt = open(os.path.join(pg, "Nintendo - Game Boy", "metadata.pegasus.txt"), encoding="utf-8").read()
+assert "collection: Nintendo - Game Boy" in txt and "assets.boxFront: media/boxFront/Tetris (World).png" in txt, txt
+assert frontends.export([], "retroarch", fe_out)["games"] == 0
+
 # ---------------------------------------------------------------- GUI darf keine Tk-Interna ueberschreiben
 try:
     import tkinter

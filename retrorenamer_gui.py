@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 import i18n
 from i18n import tr
 import datfetch
+import frontends
 import retrorenamer as rn
 import updater
 
@@ -53,6 +54,10 @@ class App(tk.Tk):
         self.move_dups = tk.BooleanVar(value=s.get("move_dups", False))
         self.zip_inner = tk.BooleanVar(value=s.get("zip_inner", True))
         self.redump_systems = list(s.get("redump_systems", []))
+        self.export_frontend = s.get("export_frontend", frontends.RETROARCH)
+        self.export_dir = s.get("export_dir", "")
+        self.export_kinds = list(s.get("export_kinds", ["boxart"]))
+        self.export_copy = s.get("export_copy", True)
         self.filter = tk.StringVar()
         self.lang = tk.StringVar(value=i18n.LANGUAGES[i18n.get_language()])
         if not os.path.isdir(rn.DEFAULT_DAT_DIR):
@@ -100,6 +105,8 @@ class App(tk.Tk):
         ttk.Button(top, text=tr("gui.get_dats"), command=self._open_dat_page).grid(row=1, column=3, **pad)
         self.btn_redump = ttk.Button(top, text=tr("gui.redump_dats"), command=self.do_redump)
         self.btn_redump.grid(row=1, column=4, **pad)
+        self.btn_export = ttk.Button(top, text=tr("gui.frontend_export"), command=self.do_export)
+        self.btn_export.grid(row=0, column=3, columnspan=2, **pad)
         top.columnconfigure(1, weight=1)
 
         opts = ttk.Frame(self.frame)
@@ -205,7 +212,9 @@ class App(tk.Tk):
                            "recursive": self.recursive.get(), "sort": self.sort.get(),
                            "move_unknown": self.move_unknown.get(), "move_dups": self.move_dups.get(),
                            "zip_inner": self.zip_inner.get(), "lang": i18n.get_language(),
-                           "redump_systems": self.redump_systems}, f, indent=2)
+                           "redump_systems": self.redump_systems,
+                           "export_frontend": self.export_frontend, "export_dir": self.export_dir,
+                           "export_kinds": self.export_kinds, "export_copy": self.export_copy}, f, indent=2)
         except OSError:
             pass
         self.destroy()
@@ -213,7 +222,7 @@ class App(tk.Tk):
     # ---------------- Hintergrund-Aufgaben ----------------
     def _update_buttons(self):
         idle = "disabled" if self.busy else "normal"
-        for b in (self.btn_scan, self.btn_undo, self.btn_update, self.btn_redump):
+        for b in (self.btn_scan, self.btn_undo, self.btn_update, self.btn_redump, self.btn_export):
             b.configure(state=idle)
         self.btn_report.configure(state="normal" if self.items and not self.busy else "disabled")
         todo = any(it.has_changes for it in self.items)
@@ -402,6 +411,88 @@ class App(tk.Tk):
                 self.q.put(("info", msg))
             self._run(job)
         ok.configure(command=start)
+
+    # ---------------- Frontend-Export ----------------
+    def do_export(self):
+        """Dialog: Frontend waehlen, Zielordner angeben, Cover laden und Listen anlegen."""
+        root, dat = self.rom_dir.get().strip(), self.dat_dir.get().strip()
+        if not os.path.isdir(root):
+            messagebox.showwarning("RetroRenamer", tr("gui.invalid_rom_dir"))
+            return
+        if not rn.has_dat_files(dat):
+            messagebox.showwarning("RetroRenamer", tr("gui.invalid_dat_dir"))
+            return
+        names = {f: tr(f"fe.name_{f}") for f in frontends.FRONTENDS}
+        win = tk.Toplevel(self)
+        win.title(tr("fe.title"))
+        win.geometry("640x400")
+        win.transient(self)
+        ttk.Label(win, text=tr("fe.intro"), wraplength=610, justify="left").pack(fill="x", padx=10, pady=(10, 6))
+        form = ttk.Frame(win)
+        form.pack(fill="x", padx=10)
+        fe_var = tk.StringVar(value=names.get(self.export_frontend, names[frontends.RETROARCH]))
+        ttk.Label(form, text=tr("fe.frontend")).grid(row=0, column=0, sticky="w", pady=3)
+        cb = ttk.Combobox(form, textvariable=fe_var, state="readonly", values=list(names.values()), width=38)
+        cb.grid(row=0, column=1, sticky="w", padx=6)
+        target = tk.StringVar(value=self.export_dir)
+        ttk.Label(form, text=tr("fe.target")).grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(form, textvariable=target).grid(row=1, column=1, sticky="ew", padx=6)
+        ttk.Button(form, text=tr("gui.browse"), command=lambda: self._pick(target)).grid(row=1, column=2)
+        form.columnconfigure(1, weight=1)
+        hint = tk.StringVar()
+        ttk.Label(win, textvariable=hint, wraplength=610, justify="left", foreground="#666").pack(fill="x", padx=10, pady=6)
+        kinds_frame = ttk.Frame(win)
+        kinds_frame.pack(fill="x", padx=10)
+        ttk.Label(kinds_frame, text=tr("fe.covers")).pack(side="left")
+        kind_vars = {}
+        for kind in frontends.KINDS:
+            kind_vars[kind] = tk.BooleanVar(value=kind in self.export_kinds)
+            ttk.Checkbutton(kinds_frame, text=tr(f"fe.kind_{kind}"), variable=kind_vars[kind]).pack(side="left", padx=6)
+        copy_var = tk.BooleanVar(value=self.export_copy)
+        copy_cb = ttk.Checkbutton(win, text=tr("fe.copy"), variable=copy_var)
+        copy_cb.pack(anchor="w", padx=10, pady=6)
+
+        def current():
+            return next(k for k, v in names.items() if v == fe_var.get())
+
+        def refresh(*_):
+            hint.set(tr(f"fe.hint_{current()}"))
+            copy_cb.configure(state="normal" if current() == frontends.EMULATIONSTATION else "disabled")
+        cb.bind("<<ComboboxSelected>>", refresh)
+        refresh()
+        btns = ttk.Frame(win)
+        btns.pack(side="bottom", fill="x", padx=10, pady=10)
+
+        def start():
+            out = target.get().strip()
+            kinds = [k for k, v in kind_vars.items() if v.get()]
+            if not out:
+                messagebox.showwarning(tr("fe.title"), tr("fe.need_dir"), parent=win)
+                return
+            if not kinds:
+                messagebox.showwarning(tr("fe.title"), tr("fe.none_selected"), parent=win)
+                return
+            fe = current()
+            self.export_frontend, self.export_dir, self.export_kinds = fe, out, kinds
+            self.export_copy = copy_var.get()
+            copy_roms = self.export_copy
+            win.destroy()
+            opts = self._scan_options()
+
+            def job():
+                self._log(tr("dat.loading"))
+                index = rn.load_dats(dat, log=self._log)
+                self._log(tr("fe.scanning"))
+                items = rn.scan(root, index, opts, self._progress, self._log)
+                res = frontends.export(items, fe, out, kinds, copy_roms=copy_roms,
+                                       progress=self._progress, log=self._log)
+                msg = tr("fe.done", **{k: res[k] for k in ("games", "ok", "have", "missing", "error", "skipped")}) \
+                    if res["games"] else tr("fe.no_games")
+                self._log(msg)
+                self.q.put(("info", msg))
+            self._run(job)
+        ttk.Button(btns, text=tr("fe.start"), command=start).pack(side="right", padx=4)
+        ttk.Button(btns, text=tr("redump.cancel"), command=win.destroy).pack(side="right")
 
     # ---------------- Updates ----------------
     def check_update(self, silent):

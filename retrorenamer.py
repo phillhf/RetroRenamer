@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from i18n import tr, all_translations, set_language
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 
 def _app_dir():
@@ -1037,6 +1037,10 @@ def main(argv=None):
     p.add_argument("--undo", metavar="UNDO_CSV", help=tr("cli.undo"))
     p.add_argument("--update", action="store_true", help=tr("cli.update"))
     p.add_argument("--redump", metavar="CODES", help=tr("cli.redump"))
+    p.add_argument("--export", choices=["retroarch", "es", "pegasus"], help=tr("cli.export"))
+    p.add_argument("--export-dir", help=tr("cli.export_dir"))
+    p.add_argument("--covers", default="boxart", help=tr("cli.covers"))
+    p.add_argument("--no-copy", action="store_true", help=tr("cli.no_copy"))
     p.add_argument("--lang", choices=["de", "en"], help=tr("cli.lang"))
     p.add_argument("--version", action="version", version=f"RetroRenamer {VERSION}")
     a = p.parse_args(argv)
@@ -1083,6 +1087,20 @@ def main(argv=None):
         print(f"\r[{i}/{n}] {name[:60]:<60}", end="", flush=True)
     items = scan(root, index, opts, progress)
     print("\r" + " " * 80 + "\r", end="")
+
+    if a.export:
+        import frontends
+        if not a.export_dir:
+            p.error(tr("fe.need_dir"))
+        kinds = [k.strip() for k in a.covers.split(",") if k.strip() in frontends.KINDS]
+        if not kinds:
+            p.error(tr("fe.none_selected"))
+        res = frontends.export(items, a.export, os.path.abspath(a.export_dir), kinds, copy_roms=not a.no_copy,
+                               progress=progress)
+        print("\r" + " " * 80 + "\r", end="")
+        print(tr("fe.done", **{k: res[k] for k in ("games", "ok", "have", "missing", "error", "skipped")})
+              if res["games"] else tr("fe.no_games"))
+        return 0
 
     pad = " " * 11
     for it in items:

@@ -226,6 +226,18 @@ python retrorenamer.py --undo "D:\ROMs\retrorenamer_undo_20261019_120000.csv"
 
 ---
 
+## Covers and lists for your frontend
+
+After renaming, **Frontend export...** downloads covers (from the [libretro-thumbnails](https://github.com/libretro-thumbnails) project) and creates the lists your frontend needs. Only files that already have the correct name are used.
+
+| Frontend | Target folder | What is created |
+|---|---|---|
+| RetroArch | your RetroArch folder | playlists (`.lpl`) and `thumbnails/<system>/Named_Boxarts` etc. |
+| EmulationStation (ArkOS / R36) | ROM root, e.g. the SD card | ROMs copied into folders like `psx`, `snes`, `gba`, plus `gamelist.xml` and images |
+| Pegasus | any folder | `metadata.pegasus.txt` and `media/` per system |
+
+Choose cover, screenshot and/or title screen. On the command line: `--export retroarch|es|pegasus --export-dir DIR [--covers boxart,snap,title] [--no-copy]`. Descriptions are not included yet.
+
 ## Updating
 
 RetroRenamer checks for a new version on GitHub every time it starts. If one is available, it asks you whether to
